@@ -5,7 +5,10 @@ const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 const nextConfig: NextConfig = {
   images: {
-    domains: ['localhost', 'api.evhubtl.com'],
+    remotePatterns: [
+      { protocol: 'https', hostname: 'foodback.deebix.com' },
+      { protocol: 'http', hostname: 'localhost' },
+    ],
   },
 };
 
