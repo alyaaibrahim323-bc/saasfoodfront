@@ -1,0 +1,87 @@
+{
+  "auth": {
+    "login": "تسجيل الدخول",
+    "logout": "تسجيل الخروج",
+    "email": "البريد الإلكتروني",
+    "password": "كلمة المرور",
+    "forgotPassword": "نسيت كلمة المرور؟",
+    "welcomeBack": "مرحباً بك مجدداً",
+    "loginSuccess": "تم تسجيل الدخول بنجاح",
+    "loginError": "بيانات الدخول غير صحيحة"
+  },
+  "dashboard": {
+    "overview": "نظرة عامة",
+    "menu": "المنيو",
+    "orders": "الطلبات",
+    "tables": "الطاولات",
+    "crm": "العملاء",
+    "reports": "التقارير",
+    "promotions": "العروض",
+    "staff": "الموظفون",
+    "settings": "الإعدادات",
+    "todaySales": "مبيعات اليوم",
+    "totalOrders": "إجمالي الطلبات",
+    "avgOrder": "متوسط الطلب",
+    "activeOrders": "طلبات نشطة"
+  },
+  "common": {
+    "loading": "جاري التحميل...",
+    "save": "حفظ",
+    "cancel": "إلغاء",
+    "delete": "حذف",
+    "edit": "تعديل",
+    "add": "إضافة",
+    "search": "بحث",
+    "yes": "نعم",
+    "no": "لا",
+    "error": "خطأ",
+    "success": "تم بنجاح",
+    "active": "نشط",
+    "inactive": "غير نشط",
+    "actions": "إجراءات",
+    "name": "الاسم",
+    "email": "البريد الإلكتروني",
+    "phone": "رقم الهاتف",
+    "password": "كلمة المرور",
+    "submit": "إرسال"
+  },
+  "orders": {
+    "title": "الطلبات",
+    "pending": "انتظار",
+    "confirmed": "مؤكد",
+    "preparing": "قيد التحضير",
+    "ready": "جاهز",
+    "delivered": "تم التسليم",
+    "cancelled": "ملغي",
+    "dineIn": "صالة",
+    "delivery": "دليفري",
+    "takeaway": "تيك أوي",
+    "paid": "مدفوع",
+    "unpaid": "غير مدفوع"
+  },
+  "menu": {
+    "categories": "الأقسام",
+    "addCategory": "إضافة قسم",
+    "addItem": "إضافة صنف",
+    "price": "السعر",
+    "description": "الوصف",
+    "image": "الصورة",
+    "featured": "مميز",
+    "available": "متاح",
+    "addons": "إضافات"
+  },
+  "pos": {
+    "title": "شاشة الكاشير",
+    "search": "بحث سريع...",
+    "emptyCart": "اضغط لإضافة صنف",
+    "cash": "كاش",
+    "card": "بطاقة",
+    "online": "أونلاين"
+  },
+  "kds": {
+    "title": "شاشة المطبخ",
+    "noOrders": "لا توجد طلبات نشطة",
+    "preparing": "قيد التحضير",
+    "ready": "جاهز"
+  }
+}

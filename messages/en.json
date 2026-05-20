@@ -1,0 +1,87 @@
+{
+  "auth": {
+    "login": "Login",
+    "logout": "Logout",
+    "email": "Email",
+    "password": "Password",
+    "forgotPassword": "Forgot Password?",
+    "welcomeBack": "Welcome Back",
+    "loginSuccess": "Logged in successfully",
+    "loginError": "Invalid credentials"
+  },
+  "dashboard": {
+    "overview": "Overview",
+    "menu": "Menu",
+    "orders": "Orders",
+    "tables": "Tables",
+    "crm": "Customers",
+    "reports": "Reports",
+    "promotions": "Promotions",
+    "staff": "Staff",
+    "settings": "Settings",
+    "todaySales": "Today's Sales",
+    "totalOrders": "Total Orders",
+    "avgOrder": "Avg Order",
+    "activeOrders": "Active Orders"
+  },
+  "common": {
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit": "Edit",
+    "add": "Add",
+    "search": "Search",
+    "yes": "Yes",
+    "no": "No",
+    "error": "Error",
+    "success": "Success",
+    "active": "Active",
+    "inactive": "Inactive",
+    "actions": "Actions",
+    "name": "Name",
+    "email": "Email",
+    "phone": "Phone",
+    "password": "Password",
+    "submit": "Submit"
+  },
+  "orders": {
+    "title": "Orders",
+    "pending": "Pending",
+    "confirmed": "Confirmed",
+    "preparing": "Preparing",
+    "ready": "Ready",
+    "delivered": "Delivered",
+    "cancelled": "Cancelled",
+    "dineIn": "Dine In",
+    "delivery": "Delivery",
+    "takeaway": "Takeaway",
+    "paid": "Paid",
+    "unpaid": "Unpaid"
+  },
+  "menu": {
+    "categories": "Categories",
+    "addCategory": "Add Category",
+    "addItem": "Add Item",
+    "price": "Price",
+    "description": "Description",
+    "image": "Image",
+    "featured": "Featured",
+    "available": "Available",
+    "addons": "Add-ons"
+  },
+  "pos": {
+    "title": "POS Screen",
+    "search": "Quick search...",
+    "emptyCart": "Click to add items",
+    "cash": "Cash",
+    "card": "Card",
+    "online": "Online"
+  },
+  "kds": {
+    "title": "Kitchen Display",
+    "noOrders": "No active orders",
+    "preparing": "Preparing",
+    "ready": "Ready"
+  }
+}
