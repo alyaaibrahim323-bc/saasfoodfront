@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { NextIntlClientProvider } from 'next-intl';
 import { getMessages } from 'next-intl/server';
 import { Toaster } from 'react-hot-toast';
-import './globals.css';
+import '../globals.css';
 
 export const metadata: Metadata = {
   title: 'Deebix Food',
