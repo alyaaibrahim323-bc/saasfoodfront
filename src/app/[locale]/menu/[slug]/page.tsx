@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useLocale } from 'next-intl';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { ShoppingCart, Search, Globe } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { Search, Plus, Minus, X, Phone, ShoppingCart, MapPin } from 'lucide-react';
+import { useCartStore } from '@/store/cartStore';
 
 interface Restaurant {
   id: number;
@@ -15,8 +15,14 @@ interface Restaurant {
   currency_symbol: string;
   tax_rate: number;
   tax_type: string;
+  service_fee_rate: number;
+  service_fee_on_dine_in_only: boolean;
   default_language: string;
   logo: string | null;
+  cover_image: string | null;
+  contact_phone: string | null;
+  contact_email: string | null;
+  social_links: Record<string, string> | null;
 }
 
 interface Category {
@@ -32,6 +38,7 @@ interface MenuItem {
   price: number;
   calories: number | null;
   is_featured: boolean;
+  image: string | null;
   addon_groups: AddonGroup[];
 }
 
@@ -49,366 +56,747 @@ interface Addon {
   price: number;
 }
 
-interface CartItem {
-  menuItem: MenuItem;
-  quantity: number;
-  selectedAddons: Addon[];
-  notes: string;
-}
-
 export default function MenuPage() {
-  const locale     = useLocale();
-  const params     = useParams();
-  const router     = useRouter();
+  const locale       = useLocale();
+  const params       = useParams();
+  const router       = useRouter();
   const searchParams = useSearchParams();
-  const slug       = params.slug as string;
-  const tableToken = searchParams.get('table');
+  const slug         = params.slug as string;
+  const tableToken   = searchParams.get('table');
+  const isRtl        = locale === 'ar';
 
-  const [restaurant, setRestaurant]   = useState<Restaurant | null>(null);
-  const [categories, setCategories]   = useState<Category[]>([]);
-  const [featured, setFeatured]       = useState<MenuItem[]>([]);
-  const [cart, setCart]               = useState<CartItem[]>([]);
-  const [loading, setLoading]         = useState(true);
-  const [search, setSearch]           = useState('');
-  const [activeCat, setActiveCat]     = useState<number | null>(null);
-  const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const { items: cart, addItem, updateQty, setTenant, setTableToken, getTotal, getTotalItems } = useCartStore();
+
+  const [restaurant, setRestaurant]         = useState<Restaurant | null>(null);
+  const [categories, setCategories]         = useState<Category[]>([]);
+  const [featured, setFeatured]             = useState<MenuItem[]>([]);
+  const [loading, setLoading]               = useState(true);
+  const [search, setSearch]                 = useState('');
+  const [activeCat, setActiveCat]           = useState<number | null>(null);
+  const [selectedItem, setSelectedItem]     = useState<MenuItem | null>(null);
   const [selectedAddons, setSelectedAddons] = useState<Addon[]>([]);
-  const [itemNotes, setItemNotes]     = useState('');
+  const [itemNotes, setItemNotes]           = useState('');
+  const [itemQty, setItemQty]               = useState(1);
+  const [showCart, setShowCart]             = useState(false);
+  const [tableName, setTableName]           = useState<string | null>(null);
 
-  useEffect(() => { loadMenu(); }, [slug]);
+  const categoryRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const contentRef   = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setTenant(slug);
+    if (tableToken) setTableToken(tableToken);
+    loadMenu();
+  }, [slug]);
+
+  // Auto-detect active category on scroll
+  useEffect(() => {
+    const handleScroll = () => {
+      if (search) return;
+      const scrollY = window.scrollY + 120;
+      let current: number | null = null;
+      for (const cat of categories) {
+        const el = categoryRefs.current[cat.id];
+        if (el && el.offsetTop <= scrollY) {
+          current = cat.id;
+        }
+      }
+      setActiveCat(current);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [categories, search]);
 
   const loadMenu = async () => {
     try {
       const res = await api.get(`/menu/${slug}`);
+         console.log('Restaurant:', res.data.restaurant);
+    console.log('Logo:', res.data.restaurant.logo);
+    console.log('Cover:', res.data.restaurant.cover_image);
+      
       setRestaurant(res.data.restaurant);
       setCategories(res.data.categories ?? []);
       setFeatured(res.data.featured ?? []);
-      if (res.data.categories?.length > 0) {
-        setActiveCat(res.data.categories[0].id);
+      if (tableToken) {
+        try {
+          const tableRes = await api.get(`/menu/table/${tableToken}`);
+          const tName = tableRes.data.table?.name;
+          if (tName) setTableName(typeof tName === 'object' ? (isRtl ? tName.ar : tName.en) : tName);
+        } catch {}
       }
-    } catch {
-      // Restaurant not found
-    } finally {
+    } catch {} finally {
       setLoading(false);
     }
   };
 
-  const getName = (name: { ar: string; en: string } | null) => {
+  const getName = (name: { ar: string; en: string } | string | null) => {
     if (!name) return '';
-    return locale === 'ar' ? name.ar : name.en;
+    if (typeof name === 'string') return name;
+    return isRtl ? name.ar : name.en;
   };
 
-  const addToCart = (item: MenuItem) => {
-    const existing = cart.findIndex(c => c.menuItem.id === item.id);
-    if (existing >= 0) {
-      setCart(prev => prev.map((c, i) =>
-        i === existing ? { ...c, quantity: c.quantity + 1 } : c
-      ));
-    } else {
-      setCart(prev => [...prev, {
-        menuItem: item,
-        quantity: 1,
-        selectedAddons: [],
-        notes: '',
-      }]);
+  const scrollToCategory = (catId: number) => {
+    const el = categoryRefs.current[catId];
+    if (el) {
+      const offset = el.offsetTop - 110;
+      window.scrollTo({ top: offset, behavior: 'smooth' });
     }
+    setActiveCat(catId);
   };
 
   const openItem = (item: MenuItem) => {
-    if (item.addon_groups?.length > 0) {
-      setSelectedItem(item);
-      setSelectedAddons([]);
-      setItemNotes('');
-    } else {
-      addToCart(item);
-    }
+    setSelectedItem(item);
+    setSelectedAddons([]);
+    setItemNotes('');
+    setItemQty(1);
   };
 
-  const confirmAddToCart = () => {
+  const confirmAdd = () => {
     if (!selectedItem) return;
-    const existing = cart.findIndex(c => c.menuItem.id === selectedItem.id);
-    if (existing >= 0) {
-      setCart(prev => prev.map((c, i) =>
-        i === existing ? { ...c, quantity: c.quantity + 1, selectedAddons } : c
-      ));
-    } else {
-      setCart(prev => [...prev, {
-        menuItem: selectedItem,
-        quantity: 1,
-        selectedAddons,
-        notes: itemNotes,
-      }]);
-    }
+    addItem({ id: selectedItem.id, name: selectedItem.name, price: selectedItem.price, quantity: itemQty, addons: selectedAddons, notes: itemNotes });
     setSelectedItem(null);
   };
 
-  const toggleAddon = (addon: Addon) => {
-    setSelectedAddons(prev =>
-      prev.find(a => a.id === addon.id)
-        ? prev.filter(a => a.id !== addon.id)
-        : [...prev, addon]
-    );
+  const toggleAddon = (addon: Addon, group: AddonGroup) => {
+    if (!group.is_multiple) {
+      const ids = group.addons.map(a => a.id);
+      setSelectedAddons(prev => [...prev.filter(a => !ids.includes(a.id)), addon]);
+    } else {
+      setSelectedAddons(prev => prev.find(a => a.id === addon.id) ? prev.filter(a => a.id !== addon.id) : [...prev, addon]);
+    }
   };
 
-  const totalItems  = cart.reduce((sum, c) => sum + c.quantity, 0);
-  const totalPrice  = cart.reduce((sum, c) =>
-    sum + (c.menuItem.price + c.selectedAddons.reduce((s, a) => s + a.price, 0)) * c.quantity, 0
-  );
+  const totalItems = getTotalItems();
+  const totalPrice = getTotal();
+  const itemTotal  = selectedItem ? (selectedItem.price + selectedAddons.reduce((s, a) => s + a.price, 0)) * itemQty : 0;
 
-  const filteredCategories = categories
-    .map(cat => ({
-      ...cat,
-      items: cat.items.filter(item =>
-        !search ||
-        item.name.ar.includes(search) ||
-        item.name.en.toLowerCase().includes(search.toLowerCase())
-      ),
-    }))
-    .filter(cat => (!activeCat || cat.id === activeCat) && cat.items.length > 0);
+  const filteredCategories = categories.map(cat => ({
+    ...cat,
+    items: cat.items.filter(item =>
+      !search || item.name.ar.includes(search) || item.name.en.toLowerCase().includes(search.toLowerCase())
+    ),
+  })).filter(cat => cat.items.length > 0);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-50">
-        <div className="animate-spin w-10 h-10 border-4 border-orange-500 border-t-transparent rounded-full" />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
+        <div style={{ width: 40, height: 40, border: '4px solid #e2e8f0', borderTopColor: '#f97316', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       </div>
     );
   }
 
   if (!restaurant) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <p className="text-slate-500">Restaurant not found</p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
+        <p style={{ color: '#94a3b8' }}>Restaurant not found</p>
       </div>
     );
   }
 
+  const pc = restaurant.primary_color;
+  const iconStyle = {
+  width: 38,
+  height: 38,
+  borderRadius: '50%',
+  background: '#f3f4f6',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  textDecoration: 'none',
+  boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
+};
+ 
+
   return (
-    <div className="min-h-screen bg-slate-50" dir={locale === 'ar' ? 'rtl' : 'ltr'}>
+    <div dir={isRtl ? 'rtl' : 'ltr'} style={{ minHeight: '100vh', background: '#f5f5f5', fontFamily: isRtl ? 'Cairo, sans-serif' : 'Inter, sans-serif' }}>
 
-      {/* Header */}
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 shadow-sm">
-        <div className="max-w-2xl mx-auto px-4 py-3">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-3">
-              <div
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold"
-                style={{ backgroundColor: restaurant.primary_color }}
-              >
-                {restaurant.name.charAt(0)}
-              </div>
-              <h1 className="font-bold text-slate-800">{restaurant.name}</h1>
-            </div>
-            <div className="flex items-center gap-2">
-              
-               <a  href={`/${locale === 'ar' ? 'en' : 'ar'}/menu/${slug}${tableToken ? `?table=${tableToken}` : ''}`}
-                className="flex items-center gap-1 text-slate-500 hover:text-slate-700 text-sm"
-              >
-                <Globe className="w-4 h-4" />
-                {locale === 'ar' ? 'EN' : 'ع'}
-              </a>
-            </div>
-          </div>
+      {/* ══════════════════════════════════════
+          SECTION 1: HEADER (not sticky)
+      ══════════════════════════════════════ */}
+<div
+  style={{
+    background: '#f3f3f3',
+    overflow: 'hidden',
+    position: 'relative',
+    direction: 'rtl',
+  }}
+>
 
-          {/* Search */}
-          <div className="relative">
-            <Search className="absolute top-1/2 -translate-y-1/2 start-3 w-4 h-4 text-slate-400" />
+  {/* COVER */}
+  <div
+    style={{
+      height: 168,
+      position: 'relative',
+      overflow: 'hidden',
+      background: restaurant.cover_image
+        ? `url(${restaurant.cover_image}) center/cover`
+        : '#ececec',
+    }}
+  >
+
+    {/* grid */}
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        backgroundImage: `
+          linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px)
+        `,
+        backgroundSize: '22px 22px',
+      }}
+    />
+
+    {/* dark fade bottom */}
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        background:
+          'linear-gradient(to bottom, rgba(255,255,255,0.15) 0%, rgba(0,0,0,0.55) 100%)',
+      }}
+    />
+
+    {/* green circles */}
+    <div
+      style={{
+        position: 'absolute',
+        top: -95,
+        right: -95,
+        width: 230,
+        height: 230,
+        borderRadius: '50%',
+        border: `34px solid ${pc}`,
+      }}
+    />
+
+    <div
+      style={{
+        position: 'absolute',
+        top: -58,
+        right: 42,
+        width: 118,
+        height: 118,
+        borderRadius: '50%',
+        border: `22px solid ${pc}`,
+      }}
+    />
+
+    {/* title */}
+    <div
+      style={{
+        position: 'absolute',
+        top: 58,
+        right: 95,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 22,
+      }}
+    >
+
+      {/* star */}
+      <div
+        style={{
+          width: 18,
+          height: 18,
+          background: pc,
+          transform: 'rotate(45deg)',
+          borderRadius: 3,
+          flexShrink: 0,
+        }}
+      />
+
+      <h1
+        style={{
+          margin: 0,
+          color: pc,
+          fontSize: 56,
+          fontWeight: 900,
+          fontFamily: 'Cairo, sans-serif',
+          lineHeight: 1,
+          letterSpacing: '-2px',
+        }}
+      >
+        {restaurant.name}
+      </h1>
+    </div>
+  </div>
+
+  {/* BOTTOM BAR */}
+  <div
+    style={{
+      position: 'relative',
+      marginTop: -2,
+      height: 70,
+      background: '#efefef',
+    }}
+  >
+
+    {/* logo */}
+    <div
+      style={{
+        position: 'absolute',
+        right: 112,
+        bottom: 0,
+        width: 84,
+        height: 84,
+        background: '#6d351d',
+        overflow: 'hidden',
+        zIndex: 5,
+      }}
+    >
+      {restaurant.logo ? (
+        <img
+          src={restaurant.logo}
+          alt=""
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+          }}
+        />
+      ) : null}
+    </div>
+
+    {/* restaurant type */}
+    <div
+      style={{
+        position: 'absolute',
+        right: 210,
+        top: -18,
+        color: '#fff',
+        fontSize: 18,
+        fontWeight: 800,
+        fontFamily: 'Cairo, sans-serif',
+        textShadow: '0 2px 10px rgba(0,0,0,0.35)',
+      }}
+    >
+      مطعم الاحباب
+    </div>
+
+    {/* social */}
+    <div
+      style={{
+        position: 'absolute',
+        right: 210,
+        top: 12,
+        display: 'flex',
+        gap: 8,
+      }}
+    >
+
+      {restaurant.social_links?.instagram && (
+  <a href={restaurant.social_links.instagram} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#777" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="2" width="20" height="20" rx="5"/>
+      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/>
+      <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/>
+    </svg>
+  </a>
+)}
+
+{restaurant.social_links?.facebook && (
+  <a href={restaurant.social_links.facebook} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="#777">
+      <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>
+    </svg>
+  </a>
+)}
+
+      {restaurant.social_links?.location && (
+        <a href={restaurant.social_links.location}>
+          <MapPin size={15} color="#777" />
+        </a>
+      )}
+
+      {restaurant.contact_phone && (
+        <a href={`tel:${restaurant.contact_phone}`}>
+          <Phone size={15} color="#777" />
+        </a>
+      )}
+    </div>
+
+    {/* delivery */}
+    <div
+      style={{
+        position: 'absolute',
+        right: 210,
+        bottom: 6,
+        background: '#fff',
+        borderRadius: 999,
+        padding: '7px 16px',
+        fontSize: 13,
+        fontWeight: 800,
+        color: '#333',
+        boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+        fontFamily: 'Cairo, sans-serif',
+      }}
+    >
+      مدة التوصيل: 30-45 دقيقة
+    </div>
+  </div>
+</div>
+
+      {/* ══════════════════════════════════════
+          SECTION 2: STICKY BAR (search + categories)
+      ══════════════════════════════════════ */}
+      <div style={{ position: 'sticky', top: 0, zIndex: 10, background: '#fff', borderBottom: '1px solid #ebebeb', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
+
+        {/* Search */}
+        <div style={{ padding: '10px 16px 8px' }}>
+          <div style={{ position: 'relative' }}>
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="w-full ps-10 pe-4 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-orange-400"
-              placeholder={locale === 'ar' ? 'ابحث عن صنف...' : 'Search items...'}
+              style={{
+                width: '100%', boxSizing: 'border-box',
+                paddingTop: 10, paddingBottom: 10,
+                paddingInlineStart: 16, paddingInlineEnd: 44,
+                border: '1px solid #ebebeb', borderRadius: 12,
+                fontSize: 14, outline: 'none',
+                background: '#f7f7f7', color: '#1e293b',
+                fontFamily: 'inherit',
+              }}
+              placeholder={isRtl ? 'ابحث عن وجبة...' : 'Search for a dish...'}
             />
+            <div style={{ position: 'absolute', top: '50%', transform: 'translateY(-50%)', insetInlineEnd: 14, color: '#94a3b8', pointerEvents: 'none', display: 'flex' }}>
+              <Search size={17} />
+            </div>
           </div>
         </div>
 
         {/* Categories */}
-        <div className="max-w-2xl mx-auto px-4 pb-3">
-          <div className="flex gap-2 overflow-x-auto">
+        <div style={{ display: 'flex', gap: 8, padding: '0 16px 10px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+          {categories.map(cat => (
             <button
-              onClick={() => setActiveCat(null)}
-              className={`whitespace-nowrap flex-shrink-0 px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
-                !activeCat
-                  ? 'text-white'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-              style={!activeCat ? { backgroundColor: restaurant.primary_color } : {}}
+              key={cat.id}
+              onClick={() => scrollToCategory(cat.id)}
+              style={{
+                whiteSpace: 'nowrap', flexShrink: 0,
+                padding: '7px 16px', borderRadius: 30,
+                fontSize: 13, fontWeight: 600,
+                border: 'none', cursor: 'pointer',
+                background: activeCat === cat.id ? pc : '#f1f5f9',
+                color: activeCat === cat.id ? '#fff' : '#64748b',
+                fontFamily: 'inherit',
+                transition: 'all 0.2s',
+              }}
             >
-              {locale === 'ar' ? 'الكل' : 'All'}
+              {getName(cat.name)}
             </button>
-            {categories.map(cat => (
-              <button
-                key={cat.id}
-                onClick={() => setActiveCat(cat.id)}
-                className={`whitespace-nowrap flex-shrink-0 px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
-                  activeCat === cat.id
-                    ? 'text-white'
-                    : 'bg-slate-100 text-slate-600'
-                }`}
-                style={activeCat === cat.id ? { backgroundColor: restaurant.primary_color } : {}}
-              >
-                {getName(cat.name)}
-              </button>
-            ))}
-          </div>
+          ))}
         </div>
       </div>
 
-      {/* Content */}
-      <div className="max-w-2xl mx-auto px-4 py-6 pb-32 space-y-6">
+      {/* ══════════════════════════════════════
+          SECTION 3: CONTENT
+      ══════════════════════════════════════ */}
+      <div ref={contentRef} style={{ maxWidth: 680, margin: '0 auto', paddingBottom: 120 }}>
 
         {/* Featured */}
-        {!search && !activeCat && featured.length > 0 && (
-          <div>
-            <h2 className="font-bold text-slate-800 mb-3">
-              {locale === 'ar' ? '⭐ الأكثر مبيعاً' : '⭐ Bestsellers'}
+        {!search && featured.length > 0 && (
+          <div style={{ background: '#fff', padding: '16px', marginBottom: 8 }}>
+            <h2 style={{ margin: '0 0 14px', fontSize: 16, fontWeight: 700, color: '#1e293b' }}>
+              {isRtl ? 'اختيارات على ذوقك' : 'Popular Items'}
             </h2>
-            <div className="flex gap-3 overflow-x-auto pb-2">
-              {featured.map(item => (
-                <button
-                  key={item.id}
-                  onClick={() => openItem(item)}
-                  className="flex-shrink-0 w-40 bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden text-start"
-                >
-                  <div className="h-24 bg-slate-100 flex items-center justify-center">
-                    <span className="text-3xl">🍽️</span>
+            <div style={{ display: 'flex', gap: 12, overflowX: 'auto', scrollbarWidth: 'none', paddingBottom: 4 }}>
+              {featured.map(item => {
+                const inCart = cart.find(c => c.id === item.id);
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => openItem(item)}
+                    style={{ flexShrink: 0, width: 160, background: '#fff', borderRadius: 16, overflow: 'hidden', border: '1px solid #e2e8f0', cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.boxShadow = `0 8px 24px ${pc}30`; (e.currentTarget as HTMLDivElement).style.transform = 'translateY(-2px)'; }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.boxShadow = '0 1px 4px rgba(0,0,0,0.06)'; (e.currentTarget as HTMLDivElement).style.transform = 'none'; }}
+                  >
+                    <div style={{ height: 110, background: '#f1f5f9', overflow: 'hidden', position: 'relative' }}>
+                      {item.image
+                        ? <img src={item.image} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 36 }}>🍽️</div>
+                      }
+                      {inCart && (
+                        <div style={{ position: 'absolute', top: 6, insetInlineEnd: 6, background: pc, color: '#fff', width: 20, height: 20, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700 }}>
+                          {inCart.quantity}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ padding: '10px' }}>
+                      <p style={{ margin: '0 0 6px', fontWeight: 600, fontSize: 12, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {getName(item.name)}
+                      </p>
+                      <p style={{ margin: '0 0 4px', fontSize: 11, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {getName(item.description)}
+                      </p>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontWeight: 700, fontSize: 13, color: pc }}>
+                          {item.price} {restaurant.currency_symbol}
+                        </span>
+                        <div style={{ width: 24, height: 24, borderRadius: '50%', background: pc, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Plus size={13} color="#fff" />
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="p-3">
-                    <p className="font-medium text-slate-800 text-sm truncate">{getName(item.name)}</p>
-                    <p className="text-sm font-bold mt-1" style={{ color: restaurant.primary_color }}>
-                      {item.price} {restaurant.currency_symbol}
-                    </p>
-                  </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
 
         {/* Categories & Items */}
         {filteredCategories.map(cat => (
-          <div key={cat.id}>
-            <h2 className="font-bold text-slate-800 mb-3">{getName(cat.name)}</h2>
-            <div className="space-y-3">
-              {cat.items.map(item => (
-                <button
-                  key={item.id}
-                  onClick={() => openItem(item)}
-                  className="w-full bg-white rounded-2xl border border-slate-100 shadow-sm p-4 flex items-center gap-4 text-start hover:border-orange-200 transition-all"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-slate-800">{getName(item.name)}</p>
-                    {item.description && (
-                      <p className="text-xs text-slate-400 mt-1 line-clamp-2">
-                        {getName(item.description)}
+          <div
+            key={cat.id}
+            ref={el => { categoryRefs.current[cat.id] = el; }}
+            style={{ background: '#fff', marginBottom: 8 }}
+          >
+            <h2 style={{ margin: 0, padding: '14px 16px 10px', fontSize: 16, fontWeight: 700, color: '#1e293b', borderBottom: '1px solid #f5f5f5', textAlign: isRtl ? 'right' : 'left' }}>
+              {getName(cat.name)}
+            </h2>
+            <div>
+              {cat.items.map((item, idx) => {
+                const inCart = cart.find(c => c.id === item.id);
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 12,
+                      padding: '14px 16px',
+                      borderBottom: idx < cat.items.length - 1 ? '1px solid #f8f8f8' : 'none',
+                      cursor: 'pointer', background: '#fff',
+                    }}
+                    onClick={() => openItem(item)}
+                    onMouseEnter={e => (e.currentTarget as HTMLDivElement).style.background = '#fafafa'}
+                    onMouseLeave={e => (e.currentTarget as HTMLDivElement).style.background = '#fff'}
+                  >
+                    {/* Info */}
+                    <div style={{ flex: 1, minWidth: 0, textAlign: isRtl ? 'right' : 'left' }}>
+                      <p style={{ margin: 0, fontWeight: 600, fontSize: 14, color: '#1e293b' }}>
+                        {getName(item.name)}
                       </p>
-                    )}
-                    <div className="flex items-center gap-2 mt-2">
-                      <span className="font-bold" style={{ color: restaurant.primary_color }}>
-                        {item.price} {restaurant.currency_symbol}
-                      </span>
-                      {item.calories && (
-                        <span className="text-xs text-slate-400">{item.calories} kcal</span>
+                      {item.description && (
+                        <p style={{ margin: '4px 0 0', fontSize: 12, color: '#94a3b8', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.5 }}>
+                          {getName(item.description)}
+                        </p>
+                      )}
+                      <p style={{ margin: '8px 0 0', fontWeight: 700, fontSize: 14, color: '#1e293b' }}>
+                        {item.price}.00 {restaurant.currency_symbol}
+                      </p>
+                    </div>
+
+                    {/* Image + Add Button */}
+                    <div style={{ position: 'relative', flexShrink: 0 }}>
+                      <div style={{ width: 90, height: 90, borderRadius: 12, overflow: 'hidden', background: '#f1f5f9' }}>
+                        {item.image
+                          ? <img src={item.image} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28 }}>🍽️</div>
+                        }
+                      </div>
+
+                      {inCart ? (
+                        <div
+                          style={{ position: 'absolute', bottom: -8, insetInlineEnd: -8, display: 'flex', alignItems: 'center', gap: 4, background: '#fff', borderRadius: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.15)', border: `1px solid ${pc}30`, padding: '2px 6px' }}
+                          onClick={e => e.stopPropagation()}
+                        >
+                          <button onClick={() => updateQty(item.id, -1)}
+                            style={{ width: 20, height: 20, borderRadius: '50%', border: 'none', background: '#f1f5f9', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Minus size={10} color="#64748b" />
+                          </button>
+                          <span style={{ fontSize: 12, fontWeight: 700, color: pc, minWidth: 16, textAlign: 'center' }}>
+                            {inCart.quantity}
+                          </span>
+                          <button onClick={() => updateQty(item.id, 1)}
+                            style={{ width: 20, height: 20, borderRadius: '50%', border: 'none', background: pc, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Plus size={10} color="#fff" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={e => { e.stopPropagation(); openItem(item); }}
+                          style={{ position: 'absolute', bottom: -8, insetInlineEnd: -8, width: 28, height: 28, borderRadius: '50%', background: pc, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 2px 8px ${pc}50` }}
+                          onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.transform = 'scale(1.1)'}
+                          onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.transform = 'scale(1)'}
+                        >
+                          <Plus size={14} color="#fff" />
+                        </button>
                       )}
                     </div>
                   </div>
-                  <div className="w-20 h-20 bg-slate-100 rounded-xl flex items-center justify-center flex-shrink-0">
-                    <span className="text-3xl">🍽️</span>
-                  </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         ))}
       </div>
 
-      {/* Cart Button */}
-      {cart.length > 0 && (
-        <div className="fixed bottom-6 inset-x-0 px-4 z-20">
-          <div className="max-w-2xl mx-auto">
+      {/* ══ CART BAR ══ */}
+      {totalItems > 0 && (
+        <div style={{ position: 'fixed', bottom: 0, insetInlineStart: 0, insetInlineEnd: 0, zIndex: 20, background: '#fff', borderTop: '1px solid #e2e8f0', padding: '12px 16px' }}>
+          <div style={{ maxWidth: 680, margin: '0 auto' }}>
             <button
-              onClick={() => router.push(`/${locale}/menu/${slug}/order${tableToken ? `?table=${tableToken}` : ''}`)}
-              className="w-full text-white py-4 rounded-2xl font-bold shadow-lg flex items-center justify-between px-6"
-              style={{ backgroundColor: restaurant.primary_color }}
+              onClick={() => setShowCart(true)}
+              style={{ width: '100%', background: pc, color: '#fff', border: 'none', borderRadius: 16, padding: '14px 20px', fontWeight: 700, fontSize: 15, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: 'inherit' }}
             >
-              <span className="bg-white/20 rounded-xl px-2 py-0.5 text-sm">{totalItems}</span>
-              <span>{locale === 'ar' ? 'عرض الطلب' : 'View Order'}</span>
+              <span style={{ background: 'rgba(255,255,255,0.25)', borderRadius: 10, padding: '2px 10px', fontSize: 13 }}>{totalItems}</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <ShoppingCart size={16} />
+                {isRtl ? 'عرض السلة' : 'View Cart'}
+              </span>
               <span>{totalPrice.toFixed(2)} {restaurant.currency_symbol}</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Item Modal */}
-      {selectedItem && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-end justify-center">
-          <div className="bg-white rounded-t-3xl w-full max-w-2xl max-h-[80vh] overflow-y-auto">
-            <div className="p-6 space-y-4">
-              <div className="w-12 h-1 bg-slate-200 rounded-full mx-auto" />
+      {/* ══ CART DRAWER ══ */}
+      {showCart && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex' }} dir={isRtl ? 'rtl' : 'ltr'}>
+          <div style={{ flex: 1, background: 'rgba(0,0,0,0.5)' }} onClick={() => setShowCart(false)} />
+          <div style={{ width: '100%', maxWidth: 360, background: '#fff', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f1f5f9' }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#1e293b' }}>
+                {isRtl ? 'سلة المشتريات' : 'Your Cart'}
+              </h2>
+              <button onClick={() => setShowCart(false)}
+                style={{ width: 32, height: 32, borderRadius: '50%', background: '#f1f5f9', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={16} color="#64748b" />
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
+              {cart.length === 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: 200, color: '#94a3b8' }}>
+                  <ShoppingCart size={48} style={{ marginBottom: 12, opacity: 0.3 }} />
+                  <p style={{ margin: 0, fontSize: 14 }}>{isRtl ? 'اضغط لإضافة صنف' : 'Add items to cart'}</p>
+                </div>
+              ) : cart.map(item => (
+                <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: '1px solid #f8fafc' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ margin: 0, fontWeight: 600, fontSize: 13, color: '#1e293b' }}>
+                      {typeof item.name === 'object' ? (isRtl ? item.name.ar : item.name.en) : item.name}
+                    </p>
+                    {item.addons.length > 0 && (
+                      <p style={{ margin: '2px 0 0', fontSize: 11, color: '#94a3b8' }}>
+                        + {item.addons.map(a => typeof a.name === 'object' ? (isRtl ? a.name.ar : a.name.en) : a.name).join(', ')}
+                      </p>
+                    )}
+                    <p style={{ margin: '4px 0 0', fontWeight: 700, fontSize: 13, color: pc }}>
+                      {((item.price + item.addons.reduce((s, a) => s + a.price, 0)) * item.quantity).toFixed(2)} {restaurant.currency_symbol}
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button onClick={() => updateQty(item.id, -1)}
+                      style={{ width: 26, height: 26, borderRadius: '50%', border: '1px solid #e2e8f0', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Minus size={11} color="#64748b" />
+                    </button>
+                    <span style={{ fontWeight: 700, fontSize: 14, width: 20, textAlign: 'center', color: '#1e293b' }}>{item.quantity}</span>
+                    <button onClick={() => updateQty(item.id, 1)}
+                      style={{ width: 26, height: 26, borderRadius: '50%', border: 'none', background: pc, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Plus size={11} color="#fff" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {cart.length > 0 && (
+              <div style={{ padding: '16px 20px', borderTop: '1px solid #f1f5f9' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+                  <span style={{ fontSize: 14, color: '#64748b' }}>{isRtl ? 'المجموع' : 'Total'}</span>
+                  <span style={{ fontWeight: 700, fontSize: 16, color: '#1e293b' }}>{totalPrice.toFixed(2)} {restaurant.currency_symbol}</span>
+                </div>
+                <button
+                  onClick={() => { setShowCart(false); router.push(`/${locale}/menu/${slug}/order${tableToken ? `?table=${tableToken}` : ''}`); }}
+                  style={{ width: '100%', background: pc, color: '#fff', border: 'none', borderRadius: 14, padding: '14px', fontWeight: 700, fontSize: 15, cursor: 'pointer', fontFamily: 'inherit' }}
+                >
+                  {isRtl ? 'إتمام الطلب' : 'Checkout'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
-              <div>
-                <h2 className="text-xl font-bold text-slate-800">{getName(selectedItem.name)}</h2>
-                {selectedItem.description && (
-                  <p className="text-slate-500 text-sm mt-1">{getName(selectedItem.description)}</p>
-                )}
-                <p className="font-bold text-lg mt-2" style={{ color: restaurant?.primary_color }}>
-                  {selectedItem.price} {restaurant?.currency_symbol}
-                </p>
+      {/* ══ ITEM MODAL ══ */}
+      {selectedItem && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}
+          onClick={() => setSelectedItem(null)}>
+          <div style={{ background: '#fff', borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 680, maxHeight: '90vh', overflowY: 'auto' }}
+            onClick={e => e.stopPropagation()}>
+            <div style={{ position: 'relative' }}>
+              <div style={{ height: selectedItem.image ? 220 : 60, background: '#f1f5f9', borderRadius: '24px 24px 0 0', overflow: 'hidden' }}>
+                {selectedItem.image && <img src={selectedItem.image} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+              </div>
+              <button onClick={() => setSelectedItem(null)}
+                style={{ position: 'absolute', top: 12, insetInlineEnd: 12, width: 32, height: 32, borderRadius: '50%', background: 'rgba(255,255,255,0.9)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.15)' }}>
+                <X size={16} color="#1e293b" />
+              </button>
+            </div>
+            <div style={{ padding: '20px 20px 32px' }}>
+              <div style={{ marginBottom: 20 }}>
+                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#1e293b' }}>{getName(selectedItem.name)}</h2>
+                {selectedItem.description && <p style={{ margin: '6px 0 0', fontSize: 13, color: '#64748b', lineHeight: 1.6 }}>{getName(selectedItem.description)}</p>}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
+                  <span style={{ fontWeight: 800, fontSize: 20, color: pc }}>{selectedItem.price} {restaurant.currency_symbol}</span>
+                  {selectedItem.calories && <span style={{ fontSize: 12, color: '#94a3b8', background: '#f1f5f9', padding: '3px 10px', borderRadius: 20 }}>{selectedItem.calories} kcal</span>}
+                </div>
               </div>
 
-              {/* Addon Groups */}
               {selectedItem.addon_groups?.map(group => (
-                <div key={group.id}>
-                  <div className="flex items-center gap-2 mb-2">
-                    <h3 className="font-semibold text-slate-800">{getName(group.name)}</h3>
-                    {group.is_required && (
-                      <span className="text-xs bg-red-100 text-red-500 px-2 py-0.5 rounded-full">
-                        {locale === 'ar' ? 'مطلوب' : 'Required'}
-                      </span>
-                    )}
+                <div key={group.id} style={{ marginBottom: 20 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#1e293b' }}>{getName(group.name)}</h3>
+                    <span style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: group.is_required ? '#fee2e2' : '#f1f5f9', color: group.is_required ? '#ef4444' : '#64748b' }}>
+                      {group.is_required ? (isRtl ? 'مطلوب' : 'Required') : (isRtl ? 'اختياري' : 'Optional')}
+                    </span>
                   </div>
-                  <div className="space-y-2">
-                    {group.addons.map(addon => (
-                      <button
-                        key={addon.id}
-                        onClick={() => toggleAddon(addon)}
-                        className={`w-full flex items-center justify-between p-3 rounded-xl border transition-all ${
-                          selectedAddons.find(a => a.id === addon.id)
-                            ? 'border-orange-400 bg-orange-50'
-                            : 'border-slate-200'
-                        }`}
-                      >
-                        <span className="text-sm text-slate-700">{getName(addon.name)}</span>
-                        {addon.price > 0 && (
-                          <span className="text-sm font-medium text-orange-500">
-                            +{addon.price} {restaurant?.currency_symbol}
-                          </span>
-                        )}
-                      </button>
-                    ))}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {group.addons.map(addon => {
+                      const selected = !!selectedAddons.find(a => a.id === addon.id);
+                      return (
+                        <button key={addon.id} onClick={() => toggleAddon(addon, group)}
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderRadius: 12, border: `2px solid ${selected ? pc : '#e2e8f0'}`, background: selected ? `${pc}08` : '#fff', cursor: 'pointer' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div style={{ width: 20, height: 20, borderRadius: '50%', border: `2px solid ${selected ? pc : '#cbd5e1'}`, background: selected ? pc : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                              {selected && <span style={{ color: '#fff', fontSize: 11 }}>✓</span>}
+                            </div>
+                            <span style={{ fontSize: 13, color: '#1e293b', fontWeight: 500 }}>{getName(addon.name)}</span>
+                          </div>
+                          {addon.price > 0 && <span style={{ fontSize: 13, fontWeight: 700, color: pc }}>+{addon.price} {restaurant.currency_symbol}</span>}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
 
-              {/* Notes */}
-              <div>
-                <label className="text-sm text-slate-600 mb-1 block">
-                  {locale === 'ar' ? 'ملاحظات (اختياري)' : 'Notes (optional)'}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: 'block', fontSize: 14, fontWeight: 600, color: '#1e293b', marginBottom: 8 }}>
+                  {isRtl ? 'ملاحظات' : 'Notes'} <span style={{ fontWeight: 400, color: '#94a3b8', fontSize: 12 }}>({isRtl ? 'اختياري' : 'optional'})</span>
                 </label>
-                <textarea
-                  value={itemNotes}
-                  onChange={e => setItemNotes(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400"
-                  rows={2}
-                  placeholder={locale === 'ar' ? 'مثال: بدون بصل...' : 'e.g. No onions...'}
-                />
+                <textarea value={itemNotes} onChange={e => setItemNotes(e.target.value)} rows={2}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, outline: 'none', background: '#f8fafc', color: '#1e293b', resize: 'none', fontFamily: 'inherit' }}
+                  placeholder={isRtl ? 'مثال: بدون بصل...' : 'e.g. No onions...'} />
               </div>
 
-              <button
-                onClick={confirmAddToCart}
-                className="w-full text-white py-3.5 rounded-2xl font-bold"
-                style={{ backgroundColor: restaurant?.primary_color }}
-              >
-                {locale === 'ar' ? 'إضافة للطلب' : 'Add to Order'}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc', borderRadius: 16, padding: '14px 18px', marginBottom: 20 }}>
+                <span style={{ fontWeight: 600, fontSize: 15, color: '#1e293b' }}>{isRtl ? 'الكمية' : 'Quantity'}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                  <button onClick={() => setItemQty(q => Math.max(1, q - 1))}
+                    style={{ width: 36, height: 36, borderRadius: '50%', border: `2px solid ${pc}`, background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Minus size={15} color={pc} />
+                  </button>
+                  <span style={{ fontWeight: 800, fontSize: 20, color: '#1e293b', width: 24, textAlign: 'center' }}>{itemQty}</span>
+                  <button onClick={() => setItemQty(q => q + 1)}
+                    style={{ width: 36, height: 36, borderRadius: '50%', border: 'none', background: pc, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Plus size={15} color="#fff" />
+                  </button>
+                </div>
+              </div>
+
+              <button onClick={confirmAdd}
+                style={{ width: '100%', background: pc, color: '#fff', border: 'none', borderRadius: 16, padding: '16px', fontWeight: 800, fontSize: 16, cursor: 'pointer', fontFamily: 'inherit' }}>
+                {isRtl ? `إضافة للطلب • ${itemTotal.toFixed(2)} ${restaurant.currency_symbol}` : `Add to Order • ${itemTotal.toFixed(2)} ${restaurant.currency_symbol}`}
               </button>
             </div>
           </div>

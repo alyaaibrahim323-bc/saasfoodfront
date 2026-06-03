@@ -6,6 +6,7 @@ import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { Minus, Plus, Trash2, ChevronLeft } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useCartStore } from '@/store/cartStore';
 
 interface CartItem {
   id: number;
@@ -38,13 +39,19 @@ export default function OrderPage() {
   const [placing, setPlacing]         = useState(false);
   const [customerInfo, setCustomerInfo] = useState<any>(null);
 
-  useEffect(() => {
-    // Load cart from sessionStorage
-    const savedCart = sessionStorage.getItem(`cart_${slug}`);
-    if (savedCart) setCart(JSON.parse(savedCart));
-
-    loadRestaurant();
-  }, [slug]);
+useEffect(() => {
+  const { items, setTenant } = useCartStore.getState();
+  setTenant(slug);
+  setCart(items.map(i => ({
+    id: i.id,
+    name: i.name,
+    price: i.price,
+    quantity: i.quantity,
+    addons: i.addons,
+    notes: i.notes,
+  })));
+  loadRestaurant();
+}, [slug]);
 
   const loadRestaurant = async () => {
     try {
