@@ -110,10 +110,17 @@ export default function MenuPage() {
   const loadMenu = async () => {
     try {
       const res = await api.get(`/menu/${slug}`);
-         console.log('Restaurant:', res.data.restaurant);
-    console.log('Logo:', res.data.restaurant.logo);
-    console.log('Cover:', res.data.restaurant.cover_image);
-      
+         const restaurantData = res.data.restaurant;
+      // Parse social_links if string
+if (typeof restaurantData.social_links === 'string') {
+  try {
+    restaurantData.social_links = JSON.parse(restaurantData.social_links);
+  } catch {
+    restaurantData.social_links = {};
+  }
+}
+
+setRestaurant(restaurantData);
       setRestaurant(res.data.restaurant);
       setCategories(res.data.categories ?? []);
       setFeatured(res.data.featured ?? []);
@@ -353,7 +360,7 @@ export default function MenuPage() {
           style={{
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
+            objectFit: 'contain',
           }}
         />
       ) : null}
@@ -372,7 +379,7 @@ export default function MenuPage() {
         textShadow: '0 2px 10px rgba(0,0,0,0.35)',
       }}
     >
-      مطعم الاحباب
+     {restaurant.name}
     </div>
 
     {/* social */}
@@ -437,6 +444,28 @@ export default function MenuPage() {
     </div>
   </div>
 </div>
+
+{/* TABLE BADGE */}
+{tableToken && (
+  <div style={{ background: '#fff', padding: '10px 16px', borderBottom: '1px solid #f0f0f0' }}>
+    <div style={{ padding: '10px 14px', borderRadius: 12, background: `${pc}12`, border: `1px solid ${pc}30`, display: 'flex', alignItems: 'center', gap: 10 }}>
+      {/* <div style={{ width: 34, height: 34, borderRadius: 8, background: `${pc}20`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: 18 }}>
+      
+      </div> */}
+      <div>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: pc }}>
+          {tableName
+            ? (isRtl ? `طاولة: ${tableName}` : `Table: ${tableName}`)
+            : (isRtl ? 'طلب صالة' : 'Dine In')
+          }
+        </p>
+        <p style={{ margin: '2px 0 0', fontSize: 11, color: '#94a3b8' }}>
+          {isRtl ? 'طلبك سيصل مباشرة لطاولتك' : 'Your order will be delivered to your table'}
+        </p>
+      </div>
+    </div>
+  </div>
+)}
 
       {/* ══════════════════════════════════════
           SECTION 2: STICKY BAR (search + categories)
