@@ -99,7 +99,7 @@ export default function POSPage() {
       await api.post('/orders', {
         tenant_slug:    tenant.slug,
         branch_id:      JSON.parse(localStorage.getItem('user') ?? '{}').branch_id ?? 1,
-        type:           orderType,
+        order_type: orderType,
         items:          cart.map(c => ({ menu_item_id: c.id, quantity: c.quantity })),
         customer_phone: customerPhone || undefined,
         payment_method: paymentMethod,
