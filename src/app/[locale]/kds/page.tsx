@@ -20,7 +20,7 @@ interface Order {
     name: { ar: string; en: string } | string;
     quantity: number;
     notes: string | null;
-    addons: any[] | null;
+    addons: any[] | string | null;
   }[];
 }
 
@@ -36,27 +36,28 @@ export default function KDSPage() {
     return () => clearInterval(interval);
   }, [filter]);
 
- const loadOrders = async () => {
-  try {
-    const [pendingRes, confirmedRes, preparingRes] = await Promise.all([
-      api.get('/restaurant/orders', { params: { status: 'pending' } }),
-      api.get('/restaurant/orders', { params: { status: 'confirmed' } }),
-      api.get('/restaurant/orders', { params: { status: 'preparing' } }),
-    ]);
+  const loadOrders = async () => {
+    try {
+      const [pendingRes, confirmedRes, preparingRes] = await Promise.all([
+        api.get('/restaurant/orders', { params: { status: 'pending' } }),
+        api.get('/restaurant/orders', { params: { status: 'confirmed' } }),
+        api.get('/restaurant/orders', { params: { status: 'preparing' } }),
+      ]);
 
-    const allOrders = [
-      ...(pendingRes.data.data ?? []),
-      ...(confirmedRes.data.data ?? []),
-      ...(preparingRes.data.data ?? []),
-    ];
+      const allOrders = [
+        ...(pendingRes.data.data ?? []),
+        ...(confirmedRes.data.data ?? []),
+        ...(preparingRes.data.data ?? []),
+      ];
 
-    setOrders(allOrders);
-  } catch {
-    toast.error('Failed to load orders');
-  } finally {
-    setLoading(false);
-  }
-};
+      setOrders(allOrders);
+    } catch {
+      toast.error('Failed to load orders');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const updateStatus = async (orderId: number, status: string) => {
     try {
       await api.patch(`/restaurant/orders/${orderId}/status`, { status });
@@ -80,6 +81,35 @@ export default function KDSPage() {
   const getItemName = (name: { ar: string; en: string } | string) => {
     if (typeof name === 'string') return name;
     return locale === 'ar' ? name.ar : name.en;
+  };
+
+  // Defensive: some legacy rows in the DB have addons stored as a
+  // (possibly double-encoded) JSON string instead of a real array.
+  // This normalizes any shape into a clean array so the UI never crashes.
+  const normalizeAddons = (addons: unknown): any[] => {
+    let value = addons;
+    let attempts = 0;
+    // unwrap up to 2 levels of stringified JSON (handles double-encoding)
+    while (typeof value === 'string' && attempts < 2) {
+      const trimmed = value.trim();
+      if (trimmed === '') return [];
+      try {
+        value = JSON.parse(trimmed);
+      } catch {
+        return [];
+      }
+      attempts++;
+    }
+    return Array.isArray(value) ? value : [];
+  };
+
+  const getAddonLabel = (a: any): string => {
+    if (a == null) return '';
+    if (typeof a === 'number' || typeof a === 'string') return String(a);
+    if (typeof a.name === 'object' && a.name) {
+      return locale === 'ar' ? a.name.ar : a.name.en;
+    }
+    return a.name ?? '';
   };
 
   const TYPE_LABELS: Record<string, string> = {
@@ -143,8 +173,7 @@ export default function KDSPage() {
             {locale === 'ar' ? 'تحديث' : 'Refresh'}
           </button>
 
-          
-           <a  href={`/${locale}/dashboard`}
+          <a href={`/${locale}/dashboard`}
             className="text-slate-400 hover:text-white text-sm"
           >
             ← {locale === 'ar' ? 'الداشبورد' : 'Dashboard'}
@@ -211,30 +240,29 @@ export default function KDSPage() {
 
                   {/* Items */}
                   <div className="p-4 space-y-3">
-                    {order.items?.map((item, i) => (
-                      <div key={i} className="flex items-start gap-3">
-                        <span className="w-6 h-6 bg-orange-500 rounded-lg flex items-center justify-center text-xs font-bold flex-shrink-0">
-                          {item.quantity}
-                        </span>
-                        <div>
-                          <p className="text-sm font-medium text-white">
-                            {getItemName(item.name)}
-                          </p>
-                          {item.addons && item.addons.length > 0 && (
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              + {item.addons.map((a: any) =>
-                                typeof a.name === 'object'
-                                  ? (locale === 'ar' ? a.name.ar : a.name.en)
-                                  : a.name
-                              ).join(', ')}
+                    {order.items?.map((item, i) => {
+                      const addons = normalizeAddons(item.addons);
+                      return (
+                        <div key={i} className="flex items-start gap-3">
+                          <span className="w-6 h-6 bg-orange-500 rounded-lg flex items-center justify-center text-xs font-bold flex-shrink-0">
+                            {item.quantity}
+                          </span>
+                          <div>
+                            <p className="text-sm font-medium text-white">
+                              {getItemName(item.name)}
                             </p>
-                          )}
-                          {item.notes && (
-                            <p className="text-xs text-yellow-400 mt-0.5">⚠️ {item.notes}</p>
-                          )}
+                            {addons.length > 0 && (
+                              <p className="text-xs text-slate-400 mt-0.5">
+                                + {addons.map(getAddonLabel).filter(Boolean).join(', ')}
+                              </p>
+                            )}
+                            {item.notes && (
+                              <p className="text-xs text-yellow-400 mt-0.5">⚠️ {item.notes}</p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     {order.notes && (
                       <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-2.5">
