@@ -94,14 +94,34 @@ export default function DashboardPage() {
 
       {/* Quick Actions */}
       <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-800 mb-4">إجراءات سريعة</h2>
+        <h2 className="text-lg font-bold text-slate-800 mb-4">{locale === 'ar' ? 'إجراءات سريعة' : 'Quick Actions'}</h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-      { label: locale === 'ar' ? '👨‍🍳 المطبخ' : '👨‍🍳 Kitchen',  href: `/${locale}/kds`,                color: 'bg-slate-700' },
-            { label: 'طلب جديد', href: 'pos', color: 'bg-orange-500' },
-            { label: 'المنيو', href: 'dashboard/menu', color: 'bg-blue-500' },
-            { label: 'الطلبات', href: 'dashboard/orders', color: 'bg-green-500' },
-            { label: 'العملاء', href: 'dashboard/crm', color: 'bg-purple-500' },
+           { 
+  label: locale === 'ar' ? 'المطبخ' : 'Kitchen',
+  href: `/${locale}/kds`,
+  color: 'bg-slate-700'
+},
+{ 
+  label: locale === 'ar' ? 'طلب جديد' : 'New Order',
+  href: `/${locale}/pos`,
+  color: 'bg-orange-500'
+},
+{ 
+  label: locale === 'ar' ? 'المنيو' : 'Menu',
+  href: `/${locale}/dashboard/menu`,
+  color: 'bg-blue-500'
+},
+{ 
+  label: locale === 'ar' ? 'الطلبات' : 'Orders',
+  href: `/${locale}/dashboard/orders`,
+  color: 'bg-green-500'
+},
+{ 
+  label: locale === 'ar' ? 'العملاء' : 'Customers',
+  href: `/${locale}/dashboard/crm`,
+  color: 'bg-purple-500'
+},
             
           ].map((action, i) => (
             
