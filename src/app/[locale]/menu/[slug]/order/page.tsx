@@ -4,230 +4,281 @@ import { useEffect, useState } from 'react';
 import { useLocale } from 'next-intl';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { Minus, Plus, Trash2, ChevronLeft } from 'lucide-react';
-import toast from 'react-hot-toast';
 import { useCartStore } from '@/store/cartStore';
+import { ArrowLeft, Trash2, Plus, Minus, Tag, Loader } from 'lucide-react';
+import toast from 'react-hot-toast';
 
-interface CartItem {
+interface Restaurant {
   id: number;
-  name: { ar: string; en: string };
-  price: number;
-  quantity: number;
-  addons: { id: number; name: { ar: string; en: string }; price: number }[];
-  notes: string;
+  name: string;
+  slug: string;
+  primary_color: string;
+  currency_symbol: string;
+  tax_rate: number;
+  tax_type: string;
+  service_fee_rate: number;
+  service_fee_on_dine_in_only: boolean;
+  paymob_enabled: boolean;
 }
 
 export default function OrderPage() {
   const locale       = useLocale();
   const params       = useParams();
-  const searchParams = useSearchParams();
   const router       = useRouter();
+  const searchParams = useSearchParams();
   const slug         = params.slug as string;
   const tableToken   = searchParams.get('table');
+  const isRtl        = locale === 'ar';
 
-  const [cart, setCart]               = useState<CartItem[]>([]);
-  const [restaurant, setRestaurant]   = useState<any>(null);
-  const [orderType, setOrderType]     = useState<'dine_in' | 'takeaway' | 'delivery'>(
-    tableToken ? 'dine_in' : 'takeaway'
-  );
-  const [phone, setPhone]             = useState('');
-  const [name, setName]               = useState('');
-  const [address, setAddress]         = useState('');
+  const { items: cart, updateQty, removeItem, clearCart, getTotal } = useCartStore();
+
+  const [restaurant, setRestaurant]   = useState<Restaurant | null>(null);
+  const [loading, setLoading]         = useState(true);
+  const [placing, setPlacing]         = useState(false);
+  const [payingOnline, setPayingOnline] = useState(false);
   const [promoCode, setPromoCode]     = useState('');
+  const [promoLoading, setPromoLoading] = useState(false);
   const [discount, setDiscount]       = useState(0);
   const [promoApplied, setPromoApplied] = useState(false);
-  const [placing, setPlacing]         = useState(false);
-  const [customerInfo, setCustomerInfo] = useState<any>(null);
 
-useEffect(() => {
-  const { items, setTenant } = useCartStore.getState();
-  setTenant(slug);
-  setCart(items.map(i => ({
-    id: i.id,
-    name: i.name,
-    price: i.price,
-    quantity: i.quantity,
-    addons: i.addons,
-    notes: i.notes,
-  })));
-  loadRestaurant();
-}, [slug]);
+  // Customer info
+  const [phone, setPhone]     = useState('');
+  const [name, setName]       = useState('');
+  const [address, setAddress] = useState('');
+  const [notes, setNotes]     = useState('');
+  const [orderType, setOrderType] = useState<'dine_in' | 'takeaway' | 'delivery'>(
+    tableToken ? 'dine_in' : 'delivery'
+  );
+
+  useEffect(() => { loadRestaurant(); }, [slug]);
 
   const loadRestaurant = async () => {
     try {
       const res = await api.get(`/menu/${slug}`);
       setRestaurant(res.data.restaurant);
-    } catch {}
+    } catch {} finally {
+      setLoading(false);
+    }
   };
 
-  const lookupCustomer = async () => {
-    if (!phone || phone.length < 8) return;
-    try {
-      const res = await api.post('/orders/customer-info', {
-        phone,
-        tenant_slug: slug,
-      });
-      if (res.data.exists) {
-        setCustomerInfo(res.data);
-        setName(res.data.name ?? '');
-        toast.success(locale === 'ar' ? 'مرحباً بك مجدداً!' : 'Welcome back!');
-      }
-    } catch {}
+  const getName = (name: any) => {
+    if (!name) return '';
+    if (typeof name === 'string') return name;
+    return isRtl ? name.ar : name.en;
   };
+
+  const subtotal     = getTotal();
+  const discountAmt  = discount;
+  const taxRate      = restaurant?.tax_rate ?? 0;
+  const taxAmt       = restaurant?.tax_type === 'exclusive' ? (subtotal - discountAmt) * taxRate / 100 : 0;
+  const serviceFee   = (restaurant?.service_fee_rate ?? 0) > 0 && (orderType === 'dine_in' || !restaurant?.service_fee_on_dine_in_only)
+    ? (subtotal - discountAmt) * (restaurant?.service_fee_rate ?? 0) / 100
+    : 0;
+  const total        = subtotal - discountAmt + taxAmt + serviceFee;
 
   const applyPromo = async () => {
     if (!promoCode) return;
+    setPromoLoading(true);
     try {
-      const res = await api.post('/onboarding/validate-promo', { code: promoCode });
-      if (res.data.valid) {
-        const disc = res.data.discount_type === 'percentage'
-          ? subtotal * (res.data.discount_value / 100)
-          : res.data.discount_value;
-        setDiscount(disc);
-        setPromoApplied(true);
-        toast.success(locale === 'ar' ? 'تم تطبيق الكود!' : 'Promo applied!');
-      }
+      const res = await api.post('/customer/validate-promo', {
+        code: promoCode,
+        tenant_slug: slug,
+        amount: subtotal,
+      });
+      setDiscount(res.data.discount_amount);
+      setPromoApplied(true);
+      toast.success(isRtl ? 'تم تطبيق الكود' : 'Promo code applied');
     } catch {
-      toast.error(locale === 'ar' ? 'كود غير صحيح' : 'Invalid promo code');
+      toast.error(isRtl ? 'كود غير صحيح' : 'Invalid promo code');
+    } finally {
+      setPromoLoading(false);
     }
   };
 
-  const updateQty = (id: number, delta: number) => {
-    setCart(prev => prev
-      .map(c => c.id === id ? { ...c, quantity: c.quantity + delta } : c)
-      .filter(c => c.quantity > 0)
-    );
-  };
-
-  const getName = (name: { ar: string; en: string } | string) => {
-    if (typeof name === 'string') return name;
-    return locale === 'ar' ? name.ar : name.en;
-  };
-
-  const subtotal    = cart.reduce((sum, c) =>
-    sum + (c.price + c.addons.reduce((s, a) => s + a.price, 0)) * c.quantity, 0
-  );
-  const taxRate     = restaurant?.tax_rate ?? 0;
-  const taxAmount   = restaurant?.tax_type === 'exclusive' ? subtotal * (taxRate / 100) : 0;
-  const deliveryFee = orderType === 'delivery' ? 25 : 0;
-  const total       = subtotal + taxAmount + deliveryFee - discount;
-
-  const placeOrder = async () => {
+  const placeOrder = async (paymentMethod: 'cash' | 'online') => {
     if (cart.length === 0) {
-      toast.error(locale === 'ar' ? 'السلة فارغة' : 'Cart is empty');
-      return;
-    }
-    if (!phone && orderType !== 'dine_in') {
-      toast.error(locale === 'ar' ? 'رقم الهاتف مطلوب' : 'Phone number required');
+      toast.error(isRtl ? 'السلة فارغة' : 'Cart is empty');
       return;
     }
 
-    setPlacing(true);
+    if (orderType !== 'dine_in' && !phone) {
+      toast.error(isRtl ? 'أدخل رقم الهاتف' : 'Enter phone number');
+      return;
+    }
+
+    if (paymentMethod === 'cash') setPlacing(true);
+    else setPayingOnline(true);
+
     try {
       const res = await api.post('/orders', {
-        tenant_slug:      slug,
-        branch_id:        1,
-        type:             orderType,
-        table_token:      tableToken ?? undefined,
-        items:            cart.map(c => ({
-          menu_item_id: c.id,
-          quantity:     c.quantity,
-          addons:       c.addons,
-          notes:        c.notes,
+        tenant_slug:    slug,
+        order_type:     orderType,
+        table_token:    tableToken,
+        customer_name:  name,
+        customer_phone: phone,
+        delivery_address: address,
+        notes,
+        promo_code:     promoApplied ? promoCode : null,
+        payment_method: paymentMethod,
+        items: cart.map(item => ({
+          menu_item_id: item.id,
+          quantity:     item.quantity,
+          notes:        item.notes,
+          addons:       item.addons.map(a => a.id),
         })),
-        customer_phone:   phone || undefined,
-        customer_name:    name || undefined,
-        delivery_address: address || undefined,
-        promo_code:       promoApplied ? promoCode : undefined,
       });
 
-      sessionStorage.removeItem(`cart_${slug}`);
-      toast.success(locale === 'ar' ? 'تم إرسال طلبك!' : 'Order placed!');
-      router.push(`/${locale}/menu/${slug}/track/${res.data.order.order_number}`);
+      const orderId = res.data.order?.id;
+      clearCart();
+
+      if (paymentMethod === 'online' && orderId) {
+        // Initiate Paymob
+        const payRes = await api.post('/payment/initiate', { order_id: orderId });
+        window.location.href = payRes.data.iframe_url;
+      } else {
+        router.push(`/${locale}/menu/${slug}/order/track/${orderId}`);
+      }
+
     } catch (err: any) {
-      toast.error(err?.response?.data?.message ?? 'Failed');
+      toast.error(err?.response?.data?.message ?? (isRtl ? 'حدث خطأ' : 'Something went wrong'));
     } finally {
       setPlacing(false);
+      setPayingOnline(false);
     }
   };
 
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="animate-spin w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full" />
+      </div>
+    );
+  }
+
+  if (cart.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen gap-4" dir={isRtl ? 'rtl' : 'ltr'}>
+        <p className="text-slate-400 text-lg">
+          {isRtl ? 'السلة فارغة' : 'Your cart is empty'}
+        </p>
+        <button
+          onClick={() => router.push(`/${locale}/menu/${slug}`)}
+          className="text-orange-500 font-medium"
+        >
+          {isRtl ? 'العودة للمنيو' : 'Back to menu'}
+        </button>
+      </div>
+    );
+  }
+
+  const pc = restaurant?.primary_color ?? '#f97316';
+
   return (
-    <div className="min-h-screen bg-slate-50" dir={locale === 'ar' ? 'rtl' : 'ltr'}>
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen bg-gray-50" style={{ fontFamily: isRtl ? 'Cairo, sans-serif' : 'Inter, sans-serif' }}>
 
       {/* Header */}
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-4">
-        <div className="max-w-2xl mx-auto flex items-center gap-3">
-          <button
-            onClick={() => router.back()}
-            className="text-slate-500 hover:text-slate-700"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <h1 className="font-bold text-slate-800 text-lg">
-            {locale === 'ar' ? 'تأكيد الطلب' : 'Order Summary'}
-          </h1>
-        </div>
+      <div className="bg-white border-b border-slate-100 px-4 py-4 flex items-center gap-3 sticky top-0 z-10">
+        <button onClick={() => router.back()} className="p-2 hover:bg-slate-100 rounded-xl">
+          <ArrowLeft className="w-5 h-5 text-slate-600" style={{ transform: isRtl ? 'rotate(180deg)' : 'none' }} />
+        </button>
+        <h1 className="font-bold text-slate-800 text-lg">
+          {isRtl ? 'إتمام الطلب' : 'Checkout'}
+        </h1>
       </div>
 
-      <div className="max-w-2xl mx-auto px-4 py-6 space-y-4 pb-32">
+      <div className="max-w-2xl mx-auto p-4 space-y-4 pb-32">
 
         {/* Order Type */}
         {!tableToken && (
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
+          <div className="bg-white rounded-2xl border border-slate-100 p-4">
             <h2 className="font-bold text-slate-800 mb-3">
-              {locale === 'ar' ? 'نوع الطلب' : 'Order Type'}
+              {isRtl ? 'نوع الطلب' : 'Order Type'}
             </h2>
             <div className="grid grid-cols-2 gap-2">
-              {(['takeaway', 'delivery'] as const).map(type => (
+              {[
+                { value: 'delivery', label: isRtl ? 'توصيل' : 'Delivery', icon: '🛵' },
+                { value: 'takeaway', label: isRtl ? 'تيك أوي' : 'Takeaway', icon: '🛍️' },
+              ].map(type => (
                 <button
-                  key={type}
-                  onClick={() => setOrderType(type)}
-                  className={`py-3 rounded-xl text-sm font-medium border-2 transition-all ${
-                    orderType === type
-                      ? 'border-orange-500 bg-orange-50 text-orange-600'
-                      : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  {type === 'takeaway'
-                    ? (locale === 'ar' ? '🥡 تيك أوي' : '🥡 Takeaway')
-                    : (locale === 'ar' ? '🛵 دليفري' : '🛵 Delivery')
+                  key={type.value}
+                  onClick={() => setOrderType(type.value as any)}
+                  className="py-3 rounded-xl border-2 font-medium text-sm transition-all"
+                  style={orderType === type.value
+                    ? { borderColor: pc, backgroundColor: `${pc}10`, color: pc }
+                    : { borderColor: '#e2e8f0', color: '#64748b' }
                   }
+                >
+                  {type.icon} {type.label}
                 </button>
               ))}
             </div>
           </div>
         )}
 
+        {/* Customer Info */}
+        {orderType !== 'dine_in' && (
+          <div className="bg-white rounded-2xl border border-slate-100 p-4 space-y-3">
+            <h2 className="font-bold text-slate-800">
+              {isRtl ? 'بيانات العميل' : 'Customer Info'}
+            </h2>
+            <input
+              value={phone}
+              onChange={e => setPhone(e.target.value)}
+              className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400"
+              placeholder={isRtl ? 'رقم الهاتف *' : 'Phone number *'}
+              type="tel"
+            />
+            <input
+              value={name}
+              onChange={e => setName(e.target.value)}
+              className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400"
+              placeholder={isRtl ? 'الاسم (اختياري)' : 'Name (optional)'}
+            />
+            {orderType === 'delivery' && (
+              <textarea
+                value={address}
+                onChange={e => setAddress(e.target.value)}
+                className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400 resize-none"
+                placeholder={isRtl ? 'عنوان التوصيل' : 'Delivery address'}
+                rows={2}
+              />
+            )}
+          </div>
+        )}
+
         {/* Cart Items */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
+        <div className="bg-white rounded-2xl border border-slate-100 p-4">
           <h2 className="font-bold text-slate-800 mb-3">
-            {locale === 'ar' ? 'الأصناف' : 'Items'}
+            {isRtl ? 'الطلب' : 'Your Order'}
           </h2>
-          <div className="space-y-4">
+          <div className="space-y-3">
             {cart.map(item => (
-              <div key={item.id} className="flex items-start gap-3">
+              <div key={item.id} className="flex items-center gap-3">
                 <div className="flex-1 min-w-0">
-                  <p className="font-medium text-slate-800 text-sm">{getName(item.name)}</p>
+                  <p className="font-medium text-slate-800 text-sm">
+                    {getName(item.name)}
+                  </p>
                   {item.addons.length > 0 && (
                     <p className="text-xs text-slate-400 mt-0.5">
                       + {item.addons.map(a => getName(a.name)).join(', ')}
                     </p>
                   )}
-                  <p className="text-sm font-bold text-orange-500 mt-1">
+                  <p className="text-sm font-bold mt-1" style={{ color: pc }}>
                     {((item.price + item.addons.reduce((s, a) => s + a.price, 0)) * item.quantity).toFixed(2)} {restaurant?.currency_symbol}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => updateQty(item.id, -1)}
-                    className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center"
+                    className="w-7 h-7 rounded-full border border-slate-200 flex items-center justify-center"
                   >
-                    {item.quantity === 1 ? <Trash2 className="w-3 h-3 text-red-400" /> : <Minus className="w-3 h-3" />}
+                    <Minus className="w-3 h-3 text-slate-500" />
                   </button>
-                  <span className="w-5 text-center text-sm font-medium">{item.quantity}</span>
+                  <span className="font-bold text-sm w-5 text-center">{item.quantity}</span>
                   <button
                     onClick={() => updateQty(item.id, 1)}
-                    className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center"
+                    className="w-7 h-7 rounded-full text-white flex items-center justify-center"
+                    style={{ backgroundColor: pc }}
                   >
                     <Plus className="w-3 h-3" />
                   </button>
@@ -237,141 +288,115 @@ useEffect(() => {
           </div>
         </div>
 
-        {/* Customer Info */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 space-y-3">
-          <h2 className="font-bold text-slate-800">
-            {locale === 'ar' ? 'بيانات العميل' : 'Customer Info'}
+        {/* Notes */}
+        <div className="bg-white rounded-2xl border border-slate-100 p-4">
+          <h2 className="font-bold text-slate-800 mb-3">
+            {isRtl ? 'ملاحظات للمطعم' : 'Notes for restaurant'}
           </h2>
-          <div>
-            <label className="text-sm text-slate-600 mb-1 block">
-              {locale === 'ar' ? 'رقم الهاتف' : 'Phone Number'}
-            </label>
-            <div className="flex gap-2">
-              <input
-                value={phone}
-                onChange={e => setPhone(e.target.value)}
-                onBlur={lookupCustomer}
-                className="flex-1 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400"
-                placeholder="01000000000"
-                type="tel"
-              />
-            </div>
-          </div>
-
-          {customerInfo?.addresses?.length > 0 && orderType === 'delivery' && (
-            <div>
-              <label className="text-sm text-slate-600 mb-1 block">
-                {locale === 'ar' ? 'اختر عنواناً' : 'Select Address'}
-              </label>
-              <div className="space-y-2">
-                {customerInfo.addresses.map((addr: any) => (
-                  <button
-                    key={addr.id}
-                    onClick={() => setAddress(addr.address)}
-                    className={`w-full text-start p-3 rounded-xl border text-sm transition-all ${
-                      address === addr.address
-                        ? 'border-orange-400 bg-orange-50'
-                        : 'border-slate-200'
-                    }`}
-                  >
-                    <p className="font-medium text-slate-700">{addr.label}</p>
-                    <p className="text-xs text-slate-400">{addr.address}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {orderType === 'delivery' && (
-            <div>
-              <label className="text-sm text-slate-600 mb-1 block">
-                {locale === 'ar' ? 'العنوان' : 'Address'}
-              </label>
-              <input
-                value={address}
-                onChange={e => setAddress(e.target.value)}
-                className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400"
-                placeholder={locale === 'ar' ? 'العنوان بالتفصيل...' : 'Full address...'}
-              />
-            </div>
-          )}
+          <textarea
+            value={notes}
+            onChange={e => setNotes(e.target.value)}
+            className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400 resize-none"
+            placeholder={isRtl ? 'ملاحظات إضافية...' : 'Additional notes...'}
+            rows={2}
+          />
         </div>
 
         {/* Promo Code */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
+        <div className="bg-white rounded-2xl border border-slate-100 p-4">
           <h2 className="font-bold text-slate-800 mb-3">
-            {locale === 'ar' ? 'كود الخصم' : 'Promo Code'}
+            {isRtl ? 'كود الخصم' : 'Promo Code'}
           </h2>
           <div className="flex gap-2">
             <input
               value={promoCode}
               onChange={e => setPromoCode(e.target.value.toUpperCase())}
               disabled={promoApplied}
-              className="flex-1 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400 uppercase"
-              placeholder="WELCOME20"
+              className="flex-1 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-orange-400 disabled:bg-slate-50"
+              placeholder={isRtl ? 'أدخل الكود' : 'Enter code'}
             />
             <button
               onClick={applyPromo}
-              disabled={promoApplied}
-              className="bg-orange-500 disabled:opacity-50 text-white px-4 py-2.5 rounded-xl text-sm font-medium"
+              disabled={promoApplied || promoLoading}
+              className="px-4 py-2.5 rounded-xl text-sm font-medium text-white disabled:opacity-60"
+              style={{ backgroundColor: pc }}
             >
-              {promoApplied
-                ? (locale === 'ar' ? '✓' : '✓')
-                : (locale === 'ar' ? 'تطبيق' : 'Apply')
-              }
+              {promoLoading ? <Loader className="w-4 h-4 animate-spin" /> : (isRtl ? 'تطبيق' : 'Apply')}
             </button>
           </div>
+          {promoApplied && (
+            <p className="text-green-600 text-xs mt-2">
+              ✅ {isRtl ? `تم خصم ${discount.toFixed(2)} ${restaurant?.currency_symbol}` : `${discount.toFixed(2)} ${restaurant?.currency_symbol} discount applied`}
+            </p>
+          )}
         </div>
 
-        {/* Order Summary */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 space-y-2">
+        {/* Summary */}
+        <div className="bg-white rounded-2xl border border-slate-100 p-4 space-y-2">
           <h2 className="font-bold text-slate-800 mb-3">
-            {locale === 'ar' ? 'ملخص الطلب' : 'Order Summary'}
+            {isRtl ? 'ملخص الطلب' : 'Order Summary'}
           </h2>
           <div className="flex justify-between text-sm text-slate-600">
-            <span>{locale === 'ar' ? 'المجموع' : 'Subtotal'}</span>
+            <span>{isRtl ? 'المجموع' : 'Subtotal'}</span>
             <span>{subtotal.toFixed(2)} {restaurant?.currency_symbol}</span>
           </div>
-          {taxAmount > 0 && (
-            <div className="flex justify-between text-sm text-slate-600">
-              <span>{locale === 'ar' ? `ضريبة ${taxRate}%` : `Tax ${taxRate}%`}</span>
-              <span>{taxAmount.toFixed(2)} {restaurant?.currency_symbol}</span>
-            </div>
-          )}
-          {deliveryFee > 0 && (
-            <div className="flex justify-between text-sm text-slate-600">
-              <span>{locale === 'ar' ? 'رسوم التوصيل' : 'Delivery Fee'}</span>
-              <span>{deliveryFee.toFixed(2)} {restaurant?.currency_symbol}</span>
-            </div>
-          )}
-          {discount > 0 && (
+          {discountAmt > 0 && (
             <div className="flex justify-between text-sm text-green-600">
-              <span>{locale === 'ar' ? 'خصم' : 'Discount'}</span>
-              <span>-{discount.toFixed(2)} {restaurant?.currency_symbol}</span>
+              <span>{isRtl ? 'خصم' : 'Discount'}</span>
+              <span>- {discountAmt.toFixed(2)} {restaurant?.currency_symbol}</span>
             </div>
           )}
-          <div className="flex justify-between font-bold text-slate-800 pt-2 border-t border-slate-100">
-            <span>{locale === 'ar' ? 'الإجمالي' : 'Total'}</span>
-            <span className="text-orange-500">{total.toFixed(2)} {restaurant?.currency_symbol}</span>
+          {taxAmt > 0 && (
+            <div className="flex justify-between text-sm text-slate-600">
+              <span>{isRtl ? `ضريبة ${taxRate}%` : `Tax ${taxRate}%`}</span>
+              <span>{taxAmt.toFixed(2)} {restaurant?.currency_symbol}</span>
+            </div>
+          )}
+          {serviceFee > 0 && (
+            <div className="flex justify-between text-sm text-slate-600">
+              <span>{isRtl ? 'رسوم خدمة' : 'Service fee'}</span>
+              <span>{serviceFee.toFixed(2)} {restaurant?.currency_symbol}</span>
+            </div>
+          )}
+          <div className="flex justify-between font-bold text-slate-800 text-base border-t border-slate-100 pt-2 mt-2">
+            <span>{isRtl ? 'الإجمالي' : 'Total'}</span>
+            <span>{total.toFixed(2)} {restaurant?.currency_symbol}</span>
           </div>
         </div>
 
       </div>
 
-      {/* Place Order Button */}
-      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-4">
-        <div className="max-w-2xl mx-auto">
+      {/* Payment Buttons - Fixed Bottom */}
+      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-100 p-4 space-y-2">
+        <div className="max-w-2xl mx-auto space-y-2">
+
+          {/* Online Payment */}
+          {restaurant?.paymob_enabled && (
+            <button
+              onClick={() => placeOrder('online')}
+              disabled={payingOnline || placing}
+              className="w-full text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-70"
+              style={{ backgroundColor: pc }}
+            >
+              {payingOnline
+                ? <><Loader className="w-4 h-4 animate-spin" /> {isRtl ? 'جاري التحويل...' : 'Redirecting...'}</>
+                : <>💳 {isRtl ? `الدفع أونلاين • ${total.toFixed(2)} ${restaurant?.currency_symbol}` : `Pay Online • ${total.toFixed(2)} ${restaurant?.currency_symbol}`}</>
+              }
+            </button>
+          )}
+
+          {/* Cash */}
           <button
-            onClick={placeOrder}
-            disabled={placing || cart.length === 0}
-            className="w-full text-white py-4 rounded-2xl font-bold disabled:opacity-50 transition-all"
-            style={{ backgroundColor: restaurant?.primary_color ?? '#FF6B35' }}
+            onClick={() => placeOrder('cash')}
+            disabled={placing || payingOnline}
+            className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-4 rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-70"
           >
             {placing
-              ? (locale === 'ar' ? 'جاري الإرسال...' : 'Placing order...')
-              : (locale === 'ar' ? `تأكيد الطلب • ${total.toFixed(2)} ${restaurant?.currency_symbol}` : `Place Order • ${total.toFixed(2)} ${restaurant?.currency_symbol}`)
+              ? <><Loader className="w-4 h-4 animate-spin" /> {isRtl ? 'جاري الإرسال...' : 'Placing order...'}</>
+              : <>💵 {isRtl ? `الدفع كاش • ${total.toFixed(2)} ${restaurant?.currency_symbol}` : `Pay Cash • ${total.toFixed(2)} ${restaurant?.currency_symbol}`}</>
             }
           </button>
+
         </div>
       </div>
 

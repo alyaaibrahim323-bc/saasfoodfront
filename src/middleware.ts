@@ -6,6 +6,9 @@ const intlMiddleware = createMiddleware(routing);
 
 export default function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+    if (pathname === '/') {
+    return NextResponse.redirect(new URL('/ar', request.url));
+  }
   const saPath = process.env.NEXT_PUBLIC_SA_SECRET_PATH || 'sa-admin';
 
   // Protect super admin dashboard
