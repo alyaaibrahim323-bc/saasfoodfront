@@ -31,7 +31,7 @@ export default function DashboardPage() {
   const cards = [
     {
       label: t('todaySales'),
-      value: stats ? `${stats.today_sales.toFixed(2)} ج.م` : '---',
+      value: stats ? `${parseFloat(stats.today_sales as any ?? 0).toFixed(2)} ج.م` : '---',
       icon: TrendingUp,
       color: 'bg-green-50 text-green-600',
       iconBg: 'bg-green-100',
@@ -45,7 +45,7 @@ export default function DashboardPage() {
     },
     {
       label: t('avgOrder'),
-      value: stats ? `${stats.avg_order.toFixed(2)} ج.م` : '---',
+value: stats ? `${parseFloat(stats.avg_order as any ?? 0).toFixed(2)} ج.م` : '---',
       icon: Clock,
       color: 'bg-orange-50 text-orange-600',
       iconBg: 'bg-orange-100',

@@ -5,7 +5,7 @@ import { useLocale } from 'next-intl';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useCartStore } from '@/store/cartStore';
-import { ArrowLeft, Trash2, Plus, Minus, Tag, Loader } from 'lucide-react';
+import { ArrowLeft, Trash2, Plus, Minus, Tag, Loader, Upload, Copy, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 interface Restaurant {
@@ -19,7 +19,12 @@ interface Restaurant {
   service_fee_rate: number;
   service_fee_on_dine_in_only: boolean;
   paymob_enabled: boolean;
+  instapay_number?: string;
+  vodafone_cash_number?: string;
 }
+
+type PaymentMethod = 'cash' | 'online' | 'instapay' | 'vodafone_cash';
+const TRANSFER_METHODS: PaymentMethod[] = ['instapay', 'vodafone_cash'];
 
 export default function OrderPage() {
   const locale       = useLocale();
@@ -40,6 +45,13 @@ export default function OrderPage() {
   const [promoLoading, setPromoLoading] = useState(false);
   const [discount, setDiscount]       = useState(0);
   const [promoApplied, setPromoApplied] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [copied, setCopied]           = useState(false);
+
+  // Proof upload
+  const [proofFile, setProofFile]       = useState<File | null>(null);
+  const [proofPreview, setProofPreview] = useState<string | null>(null);
+  const [proofUploading, setProofUploading] = useState(false);
 
   // Customer info
   const [phone, setPhone]     = useState('');
@@ -76,6 +88,36 @@ export default function OrderPage() {
     : 0;
   const total        = subtotal - discountAmt + taxAmt + serviceFee;
 
+  const handleProofSelect = (file: File) => {
+    setProofFile(file);
+    const reader = new FileReader();
+    reader.onload = e => setProofPreview(e.target?.result as string);
+    reader.readAsDataURL(file);
+  };
+
+  const uploadProof = async (orderId: number, file: File) => {
+    setProofUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('proof', file);
+      await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/${slug}/orders/${orderId}/payment-proof`,
+        { method: 'POST', body: formData }
+      );
+    } catch {
+      toast.error(isRtl ? 'فشل رفع الصورة' : 'Upload failed');
+    } finally {
+      setProofUploading(false);
+    }
+  };
+
+  const copyNumber = (num: string) => {
+    navigator.clipboard.writeText(num);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+    toast.success(isRtl ? 'تم النسخ' : 'Copied!');
+  };
+
   const applyPromo = async () => {
     if (!promoCode) return;
     setPromoLoading(true);
@@ -95,50 +137,57 @@ export default function OrderPage() {
     }
   };
 
-  const placeOrder = async (paymentMethod: 'cash' | 'online') => {
+  const placeOrder = async () => {
     if (cart.length === 0) {
       toast.error(isRtl ? 'السلة فارغة' : 'Cart is empty');
       return;
     }
-
     if (orderType !== 'dine_in' && !phone) {
       toast.error(isRtl ? 'أدخل رقم الهاتف' : 'Enter phone number');
       return;
     }
+    if (TRANSFER_METHODS.includes(paymentMethod) && !proofFile) {
+      toast.error(isRtl ? 'ارفع صورة إيصال التحويل' : 'Upload transfer receipt');
+      return;
+    }
 
-    if (paymentMethod === 'cash') setPlacing(true);
-    else setPayingOnline(true);
+    if (paymentMethod === 'online') setPayingOnline(true);
+    else setPlacing(true);
 
     try {
       const res = await api.post('/orders', {
-        tenant_slug:    slug,
-        order_type:     orderType,
-        table_token:    tableToken,
-        customer_name:  name,
-        customer_phone: phone,
+        tenant_slug:      slug,
+        order_type:       orderType,
+        table_token:      tableToken,
+        customer_name:    name,
+        customer_phone:   phone,
         delivery_address: address,
         notes,
-        promo_code:     promoApplied ? promoCode : null,
-        payment_method: paymentMethod,
+        promo_code:       promoApplied ? promoCode : null,
+        payment_method:   paymentMethod,
         items: cart.map(item => ({
           menu_item_id: item.id,
           quantity:     item.quantity,
           notes:        item.notes,
-          addons:       item.addons.map(a => a.id),
+          addons:       item.addons.map((a: any) => a.id),
         })),
       });
 
       const orderId = res.data.order?.id;
+
+      // رفع الصورة لو instapay أو vodafone
+      if (TRANSFER_METHODS.includes(paymentMethod) && proofFile && orderId) {
+        await uploadProof(orderId, proofFile);
+      }
+
       clearCart();
 
       if (paymentMethod === 'online' && orderId) {
-        // Initiate Paymob
         const payRes = await api.post('/payment/initiate', { order_id: orderId });
         window.location.href = payRes.data.iframe_url;
       } else {
         router.push(`/${locale}/menu/${slug}/order/track/${orderId}`);
       }
-
     } catch (err: any) {
       toast.error(err?.response?.data?.message ?? (isRtl ? 'حدث خطأ' : 'Something went wrong'));
     } finally {
@@ -331,6 +380,104 @@ export default function OrderPage() {
           )}
         </div>
 
+        {/* Payment Method */}
+        <div className="bg-white rounded-2xl border border-slate-100 p-4">
+          <h2 className="font-bold text-slate-800 mb-3">{isRtl ? 'طريقة الدفع' : 'Payment Method'}</h2>
+          <div className="space-y-2">
+
+            <button onClick={() => setPaymentMethod('cash')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border-2 transition-all ${
+                paymentMethod === 'cash' ? 'border-orange-400 bg-orange-50' : 'border-slate-200'
+              }`}>
+              <span className="text-xl">💵</span>
+              <span className="font-medium text-slate-800 text-sm">{isRtl ? 'كاش عند الاستلام' : 'Cash on delivery'}</span>
+            </button>
+
+            {restaurant?.paymob_enabled && (
+              <button onClick={() => setPaymentMethod('online')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border-2 transition-all ${
+                  paymentMethod === 'online' ? 'border-orange-400 bg-orange-50' : 'border-slate-200'
+                }`}>
+                <span className="text-xl">💳</span>
+                <span className="font-medium text-slate-800 text-sm">{isRtl ? 'دفع أونلاين (Paymob)' : 'Online Payment (Paymob)'}</span>
+              </button>
+            )}
+
+            {[
+              { value: 'instapay'      as PaymentMethod, icon: '📱', labelAr: 'انستاباي',    labelEn: 'InstaPay' },
+              { value: 'vodafone_cash' as PaymentMethod, icon: '📲', labelAr: 'فودافون كاش', labelEn: 'Vodafone Cash' },
+            ].map(m => (
+              <button key={m.value} onClick={() => { setPaymentMethod(m.value); setProofFile(null); setProofPreview(null); }}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border-2 transition-all ${
+                  paymentMethod === m.value ? 'border-orange-400 bg-orange-50' : 'border-slate-200'
+                }`}>
+                <span className="text-xl">{m.icon}</span>
+                <span className="font-medium text-slate-800 text-sm">{isRtl ? m.labelAr : m.labelEn}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Transfer Details + Screenshot */}
+          {TRANSFER_METHODS.includes(paymentMethod) && (
+            <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3">
+
+              {/* Transfer Number */}
+              {(() => {
+                const num = paymentMethod === 'instapay'
+                  ? restaurant?.instapay_number
+                  : restaurant?.vodafone_cash_number;
+                return num ? (
+                  <div className="flex items-center gap-2 bg-white rounded-xl px-4 py-3 border border-amber-200">
+                    <div className="flex-1">
+                      <p className="text-xs text-slate-400">{isRtl ? 'حول على الرقم' : 'Transfer to'}</p>
+                      <p className="font-mono font-bold text-slate-800 text-xl">{num}</p>
+                    </div>
+                    <button onClick={() => copyNumber(num)} className="p-2 hover:bg-slate-100 rounded-lg">
+                      {copied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4 text-slate-400" />}
+                    </button>
+                  </div>
+                ) : null;
+              })()}
+
+              {/* Amount */}
+              <div className="bg-white rounded-xl px-4 py-3 border border-amber-200 flex justify-between items-center">
+                <p className="text-xs text-slate-400">{isRtl ? 'المبلغ المطلوب' : 'Amount to transfer'}</p>
+                <p className="font-bold text-orange-500 text-lg">{total.toFixed(2)} {restaurant?.currency_symbol}</p>
+              </div>
+
+              {/* Screenshot Upload */}
+              <div>
+                <p className="text-xs text-amber-700 font-medium mb-2">
+                  {isRtl ? 'ارفع صورة إيصال التحويل *' : 'Upload transfer receipt screenshot *'}
+                </p>
+                {!proofPreview ? (
+                  <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-amber-300 rounded-xl p-5 cursor-pointer hover:bg-amber-100 transition-all">
+                    <Upload className="w-6 h-6 text-amber-500" />
+                    <span className="text-sm font-medium text-amber-700">
+                      {isRtl ? 'اختر صورة أو التقط بالكاميرا' : 'Select or take a photo'}
+                    </span>
+                    <input type="file" accept="image/*" capture="environment" className="hidden"
+                      onChange={e => { if (e.target.files?.[0]) handleProofSelect(e.target.files[0]); }} />
+                  </label>
+                ) : (
+                  <div className="relative rounded-xl overflow-hidden border-2 border-amber-300">
+                    <img src={proofPreview} alt="receipt" className="w-full max-h-48 object-contain bg-slate-100" />
+                    <label className="absolute bottom-2 end-2 bg-white/90 text-slate-600 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer shadow">
+                      ✏️ {isRtl ? 'تغيير' : 'Change'}
+                      <input type="file" accept="image/*" capture="environment" className="hidden"
+                        onChange={e => { if (e.target.files?.[0]) handleProofSelect(e.target.files[0]); }} />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-xs text-amber-600">
+                ⚠️ {isRtl ? 'الطلب هيفضل معلق لحد ما المطعم يأكد استلام التحويل' : 'Order stays pending until restaurant confirms'}
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Summary */}
         <div className="bg-white rounded-2xl border border-slate-100 p-4 space-y-2">
           <h2 className="font-bold text-slate-800 mb-3">
@@ -366,37 +513,26 @@ export default function OrderPage() {
 
       </div>
 
-      {/* Payment Buttons - Fixed Bottom */}
-      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-100 p-4 space-y-2">
-        <div className="max-w-2xl mx-auto space-y-2">
-
-          {/* Online Payment */}
-          {restaurant?.paymob_enabled && (
-            <button
-              onClick={() => placeOrder('online')}
-              disabled={payingOnline || placing}
-              className="w-full text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-70"
-              style={{ backgroundColor: pc }}
-            >
-              {payingOnline
-                ? <><Loader className="w-4 h-4 animate-spin" /> {isRtl ? 'جاري التحويل...' : 'Redirecting...'}</>
-                : <>💳 {isRtl ? `الدفع أونلاين • ${total.toFixed(2)} ${restaurant?.currency_symbol}` : `Pay Online • ${total.toFixed(2)} ${restaurant?.currency_symbol}`}</>
-              }
-            </button>
-          )}
-
-          {/* Cash */}
+      {/* Payment Button - Fixed Bottom */}
+      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-100 p-4">
+        <div className="max-w-2xl mx-auto">
           <button
-            onClick={() => placeOrder('cash')}
-            disabled={placing || payingOnline}
-            className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-4 rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-70"
+            onClick={placeOrder}
+            disabled={placing || payingOnline || proofUploading}
+            className="w-full text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-70 transition-all"
+            style={{ backgroundColor: pc }}
           >
-            {placing
+            {(placing || payingOnline || proofUploading)
               ? <><Loader className="w-4 h-4 animate-spin" /> {isRtl ? 'جاري الإرسال...' : 'Placing order...'}</>
-              : <>💵 {isRtl ? `الدفع كاش • ${total.toFixed(2)} ${restaurant?.currency_symbol}` : `Pay Cash • ${total.toFixed(2)} ${restaurant?.currency_symbol}`}</>
+              : <>
+                  {paymentMethod === 'cash' ? '💵' : paymentMethod === 'online' ? '💳' : paymentMethod === 'instapay' ? '📱' : '📲'}
+                  {' '}{isRtl
+                    ? `تأكيد الطلب • ${total.toFixed(2)} ${restaurant?.currency_symbol}`
+                    : `Place Order • ${total.toFixed(2)} ${restaurant?.currency_symbol}`
+                  }
+                </>
             }
           </button>
-
         </div>
       </div>
 
